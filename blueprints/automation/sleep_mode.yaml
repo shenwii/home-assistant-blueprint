@@ -1,0 +1,237 @@
+blueprint:
+  name: 睡眠模式联动（空调静音 + 关灯关窗帘 + 音箱音量 + 无人自动退出）
+  description: >
+    配合睡眠模式开关（input_boolean）自动联动房间设备：
+    1. 开启睡眠模式：自动关闭灯光与窗帘；自动通过 scene.create 保存空调与音箱当前状态快照，
+       随后将运行中的空调设为静音风（quiet）、将卫星音箱调至指定音量。
+    2. 关闭睡眠模式（起床）：自动恢复空调与音箱的原先设置，并按需打开窗帘（灯光交由自动调光蓝图接管）。
+    3. 无人自动退出：若配置了人在传感器，全部传感器持续无人超过设定分钟数后自动关闭睡眠模式。
+  domain: automation
+  input:
+    sleep_mode:
+      name: 睡眠模式开关
+      description: 控制睡眠状态切换的 input_boolean 实体。
+      selector:
+        entity:
+          domain: input_boolean
+    lights:
+      name: 灯光实体（可选）
+      description: 进入睡眠模式时自动关闭的灯光（起床时不操作，交由调光蓝图控制）。
+      default: []
+      selector:
+        entity:
+          domain: light
+          multiple: true
+    climate_entity:
+      name: 空调实体（可选）
+      description: 进入睡眠模式时（若空调未关闭）自动设为 quiet 静音风，退出时恢复原设置。
+      default: ""
+      selector:
+        entity:
+          domain: climate
+    covers:
+      name: 窗帘实体（可选）
+      description: 进入睡眠模式时自动关闭，退出睡眠模式时可自动打开。
+      default: []
+      selector:
+        entity:
+          domain: cover
+          multiple: true
+    open_covers_on_wake:
+      name: 退出睡眠模式时自动打开窗帘
+      description: 关闭睡眠模式后是否自动拉开上述窗帘。
+      default: true
+      selector:
+        boolean: {}
+    media_players:
+      name: 卫星音响实体（可选）
+      description: 进入睡眠模式时调至指定音量，退出时恢复各自原音量。
+      default: []
+      selector:
+        entity:
+          domain: media_player
+          multiple: true
+    sleep_volume:
+      name: 睡眠模式音箱音量（%）
+      description: 进入睡眠模式时卫星音响的目标音量百分比（0~100%）。
+      default: 20
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+          mode: slider
+    presence_sensors:
+      name: 人在传感器（可选）
+      description: 全部传感器持续无人超过设定时间后，自动关闭睡眠模式（如半夜上厕所短时间离开不会误退出）。
+      default: []
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    away_delay:
+      name: 无人退出睡眠延时（分钟）
+      description: 全部人在传感器显示无人持续超过此时间后，自动关闭睡眠模式。
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 120
+          step: 1
+          unit_of_measurement: min
+          mode: box
+
+mode: queued
+max: 5
+
+variables:
+  sleep_mode: !input sleep_mode
+  lights: !input lights
+  climate_entity: !input climate_entity
+  covers: !input covers
+  open_covers_on_wake: !input open_covers_on_wake
+  media_players: !input media_players
+  sleep_volume: !input sleep_volume
+  presence_sensors: !input presence_sensors
+  away_delay: !input away_delay
+  has_climate: "{{ (climate_entity | default('', true) | string | trim | length) > 0 }}"
+  snapshot_scene_id: "sleep_snapshot_{{ sleep_mode | replace('.', '_') }}"
+
+trigger:
+  - platform: state
+    id: sleep_on
+    entity_id: !input sleep_mode
+    from: "off"
+    to: "on"
+  - platform: state
+    id: sleep_off
+    entity_id: !input sleep_mode
+    from: "on"
+    to: "off"
+  - platform: state
+    id: all_away
+    entity_id: !input presence_sensors
+    to: "off"
+    for:
+      minutes: !input away_delay
+
+action:
+  - choose:
+      # 分支 1：进入睡眠模式
+      - conditions:
+          - condition: trigger
+            id: sleep_on
+        sequence:
+          # 1. 先关闭灯光
+          - if:
+              - condition: template
+                value_template: "{{ lights | length > 0 }}"
+            then:
+              - action: light.turn_off
+                continue_on_error: true
+                target:
+                  entity_id: "{{ lights }}"
+
+          # 2. 为空调与音箱创建状态快照（无需用户手动建 scene）
+          - variables:
+              snapshot_entities_list: >
+                {% set ns = namespace(items=[]) %}
+                {% if has_climate %}
+                  {% set ns.items = ns.items + [climate_entity] %}
+                {% endif %}
+                {% if media_players | length > 0 %}
+                  {% set ns.items = ns.items + (media_players | list) %}
+                {% endif %}
+                {{ ns.items }}
+          - if:
+              - condition: template
+                value_template: "{{ snapshot_entities_list | length > 0 }}"
+            then:
+              - action: scene.create
+                continue_on_error: true
+                data:
+                  scene_id: "{{ snapshot_scene_id }}"
+                  snapshot_entities: "{{ snapshot_entities_list }}"
+
+          # 3. 空调（仅当非关闭状态时设为 quiet 静音风，避免意外唤醒关机中的空调）
+          - if:
+              - condition: template
+                value_template: >
+                  {{ has_climate and states(climate_entity) not in ['off', 'unavailable', 'unknown'] }}
+            then:
+              - action: climate.set_fan_mode
+                continue_on_error: true
+                target:
+                  entity_id: "{{ climate_entity }}"
+                data:
+                  fan_mode: quiet
+
+          # 4. 关闭窗帘
+          - if:
+              - condition: template
+                value_template: "{{ covers | length > 0 }}"
+            then:
+              - action: cover.close_cover
+                continue_on_error: true
+                target:
+                  entity_id: "{{ covers }}"
+
+          # 5. 调整卫星音箱音量
+          - if:
+              - condition: template
+                value_template: "{{ media_players | length > 0 }}"
+            then:
+              - action: media_player.volume_set
+                continue_on_error: true
+                target:
+                  entity_id: "{{ media_players }}"
+                data:
+                  volume_level: "{{ (sleep_volume | float / 100) | round(2) }}"
+
+      # 分支 2：退出睡眠模式（起床 / 无人自动退出后触发）
+      - conditions:
+          - condition: trigger
+            id: sleep_off
+        sequence:
+          # 1. 恢复空调与音箱的睡前快照
+          - if:
+              - condition: template
+                value_template: "{{ has_climate or (media_players | length > 0) }}"
+            then:
+              - action: scene.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: "scene.{{ snapshot_scene_id }}"
+
+          # 2. 按需打开窗帘
+          - if:
+              - condition: template
+                value_template: "{{ open_covers_on_wake and (covers | length > 0) }}"
+            then:
+              - action: cover.open_cover
+                continue_on_error: true
+                target:
+                  entity_id: "{{ covers }}"
+
+      # 分支 3：全部无人超时 -> 关闭睡眠模式开关（随后由分支 2 恢复设备）
+      - conditions:
+          - condition: trigger
+            id: all_away
+          - condition: template
+            value_template: "{{ presence_sensors | length > 0 }}"
+          - condition: template
+            value_template: "{{ is_state(sleep_mode, 'on') }}"
+          - condition: template
+            value_template: >
+              {% set sensors = expand(presence_sensors) %}
+              {% set all_off = sensors | selectattr('state', 'eq', 'on') | list | count == 0 %}
+              {% set cutoff = as_timestamp(now()) - (away_delay | float * 60) + 2 %}
+              {% set all_expired = sensors | selectattr('last_changed', 'defined')
+                 | map(attribute='last_changed') | map('as_timestamp')
+                 | select('gt', cutoff) | list | count == 0 %}
+              {{ all_off and all_expired }}
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input sleep_mode

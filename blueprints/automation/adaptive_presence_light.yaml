@@ -102,6 +102,13 @@ blueprint:
           step: 1
           unit_of_measurement: min
           mode: box
+    sleep_mode:
+      name: 睡眠模式开关（可选）
+      description: 可选。如果设置了该开关且当前为开启（on），本蓝图将完全暂停控制灯光（不开灯、不调光、不关灯），且不会修改该开关状态。
+      default: ""
+      selector:
+        entity:
+          domain: input_boolean
 
 mode: single
 max_exceeded: silent
@@ -116,6 +123,7 @@ variables:
   auto_detect_manual: !input auto_detect_manual
   brightness_step: !input brightness_step
   no_presence_delay: !input no_presence_delay
+  sleep_mode: !input sleep_mode
 
 trigger:
   - platform: state
@@ -134,6 +142,11 @@ trigger:
   - platform: state
     id: light_changed
     entity_id: !input target_light
+
+condition:
+  - condition: template
+    value_template: >
+      {{ not ((sleep_mode | default('', true) | string | trim | length > 0) and is_state(sleep_mode, 'on')) }}
 
 action:
   - choose:
