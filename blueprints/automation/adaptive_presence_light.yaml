@@ -1,13 +1,13 @@
 blueprint:
-  name: 人在感应自动调光（带死区调节与手动接管）
+  name: 人在感应自动调光（电压光敏 + 手动接管）
   description: >
-    根据人在传感器与环境光敏照度动态开关并调节灯光亮度：
-    1. 有人且非手动模式下，照度低于下限时按步长逐步提亮（关灯状态首次直接开启至步长亮度）；
-       照度高于上限且灯未关闭时逐步调暗，低于等于步长时直接关灯；照度处于上下限之间时保持当前亮度。
+    根据人在传感器与光敏电压传感器（电压越大越亮，如 0~3.3V 的 Light Sensor Raw）动态开关并调节灯光亮度：
+    1. 有人且非手动模式下，电压低于下限时按步长逐步提亮（关灯状态首次直接开启至步长亮度）；
+       电压高于上限且灯未关闭时逐步调暗，低于等于步长时直接关灯；电压处于上下限之间时保持当前亮度。
     2. 检测到人为开关或调光时（可选开启），自动进入手动模式暂停自动调节。
     3. 全部人在传感器持续无人超过设定延时后，自动关闭灯光并重置手动模式。
 
-    注意：建议将“光敏阈值上限 - 下限”设置为大于单步调光引起的照度增量，以防止在临界点反复循环调节。
+    注意：建议将“电压阈值上限 - 下限”设置为大于单步调光引起的电压增量，以防止在临界点反复循环调节。
   domain: automation
   input:
     presence_sensors:
@@ -17,40 +17,39 @@ blueprint:
         entity:
           domain: binary_sensor
           multiple: true
-    illuminance_sensor:
-      name: 光敏传感器
-      description: 用于读取当前环境照度（lx）的传感器。
+    light_sensor:
+      name: 光敏电压传感器
+      description: 用于读取当前环境光敏电压（V）的传感器（如 Light Sensor Raw，电压越大越亮）。
       selector:
         entity:
           domain: sensor
-          device_class: illuminance
     target_light:
       name: 目标灯光
       description: 需要自动控制开关与亮度的灯光实体。
       selector:
         entity:
           domain: light
-    illuminance_low:
-      name: 光敏阈值（下限）
-      description: 低于此照度（lx）时自动开灯或调高亮度。
-      default: 50
+    voltage_low:
+      name: 光敏电压阈值（下限）
+      description: 低于此电压（V）时自动开灯或调高亮度。
+      default: 0.8
       selector:
         number:
           min: 0
-          max: 10000
-          step: 1
-          unit_of_measurement: lx
+          max: 3.3
+          step: 0.01
+          unit_of_measurement: V
           mode: box
-    illuminance_high:
-      name: 光敏阈值（上限）
-      description: 高于此照度（lx）且灯未关闭时，逐步调低亮度直至关闭。
-      default: 150
+    voltage_high:
+      name: 光敏电压阈值（上限）
+      description: 高于此电压（V）且灯未关闭时，逐步调低亮度直至关闭。
+      default: 1.5
       selector:
         number:
           min: 0
-          max: 10000
-          step: 1
-          unit_of_measurement: lx
+          max: 3.3
+          step: 0.01
+          unit_of_measurement: V
           mode: box
     manual_mode:
       name: 手动模式开关
@@ -109,10 +108,10 @@ max_exceeded: silent
 
 variables:
   presence_sensors: !input presence_sensors
-  illuminance_sensor: !input illuminance_sensor
+  light_sensor: !input light_sensor
   target_light: !input target_light
-  illuminance_low: !input illuminance_low
-  illuminance_high: !input illuminance_high
+  voltage_low: !input voltage_low
+  voltage_high: !input voltage_high
   manual_mode: !input manual_mode
   auto_detect_manual: !input auto_detect_manual
   brightness_step: !input brightness_step
@@ -189,7 +188,7 @@ action:
             target:
               entity_id: !input manual_mode
 
-      # 分支 3：有人且非手动模式 -> 根据照度死区动态开灯/调光
+      # 分支 3：有人且非手动模式 -> 根据光敏电压死区动态开灯/调光
       - conditions:
           - condition: trigger
             id:
@@ -198,16 +197,16 @@ action:
           - condition: template
             value_template: >
               {% set has_presence = expand(presence_sensors) | selectattr('state', 'eq', 'on') | list | count > 0 %}
-              {% set lux_valid = states(illuminance_sensor) | is_number %}
-              {% if has_presence and is_state(manual_mode, 'off') and lux_valid %}
-                {% set lux = states(illuminance_sensor) | float %}
-                {{ lux < (illuminance_low | float) or (lux > (illuminance_high | float) and not is_state(target_light, 'off')) }}
+              {% set sensor_valid = states(light_sensor) | is_number %}
+              {% if has_presence and is_state(manual_mode, 'off') and sensor_valid %}
+                {% set voltage = states(light_sensor) | float %}
+                {{ voltage < (voltage_low | float) or (voltage > (voltage_high | float) and not is_state(target_light, 'off')) }}
               {% else %}
                 false
               {% endif %}
         sequence:
           - variables:
-              current_lux: "{{ states(illuminance_sensor) | float }}"
+              current_voltage: "{{ states(light_sensor) | float }}"
               step_pct: "{{ brightness_step | int }}"
               light_is_off: "{{ is_state(target_light, 'off') }}"
               current_brightness_pct: >
@@ -217,10 +216,10 @@ action:
                   {{ ((state_attr(target_light, 'brightness') | int(0)) / 255 * 100) | round(0) }}
                 {% endif %}
           - choose:
-              # 照度低于下限：开灯或提亮
+              # 电压低于下限：开灯或提亮
               - conditions:
                   - condition: template
-                    value_template: "{{ current_lux < (illuminance_low | float) }}"
+                    value_template: "{{ current_voltage < (voltage_low | float) }}"
                 sequence:
                   - if:
                       - condition: template
@@ -242,10 +241,10 @@ action:
                             data:
                               brightness_step_pct: "{{ step_pct }}"
 
-              # 照度高于上限且灯未关闭：调暗或关灯
+              # 电压高于上限且灯未关闭：调暗或关灯
               - conditions:
                   - condition: template
-                    value_template: "{{ current_lux > (illuminance_high | float) and not light_is_off }}"
+                    value_template: "{{ current_voltage > (voltage_high | float) and not light_is_off }}"
                 sequence:
                   - if:
                       - condition: template
