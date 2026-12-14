@@ -195,15 +195,15 @@ action:
               - presence_on
               - periodic_adjust
           - condition: template
+            value_template: "{{ expand(presence_sensors) | selectattr('state', 'eq', 'on') | list | count > 0 }}"
+          - condition: template
+            value_template: "{{ is_state(manual_mode, 'off') }}"
+          - condition: template
+            value_template: "{{ states(light_sensor) | is_number }}"
+          - condition: template
             value_template: >
-              {% set has_presence = expand(presence_sensors) | selectattr('state', 'eq', 'on') | list | count > 0 %}
-              {% set sensor_valid = states(light_sensor) | is_number %}
-              {% if has_presence and is_state(manual_mode, 'off') and sensor_valid %}
-                {% set voltage = states(light_sensor) | float %}
-                {{ voltage < (voltage_low | float) or (voltage > (voltage_high | float) and not is_state(target_light, 'off')) }}
-              {% else %}
-                false
-              {% endif %}
+              {% set voltage = states(light_sensor) | float %}
+              {{ voltage < (voltage_low | float) or (voltage > (voltage_high | float) and not is_state(target_light, 'off')) }}
         sequence:
           - variables:
               current_voltage: "{{ states(light_sensor) | float }}"
