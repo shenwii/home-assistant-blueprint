@@ -210,36 +210,27 @@ action:
               step_pct: "{{ brightness_step | int }}"
               light_is_off: "{{ is_state(target_light, 'off') }}"
               current_brightness_pct: >
-                {% if is_state(target_light, 'off') %}
+                {% set b = state_attr(target_light, 'brightness') %}
+                {% if is_state(target_light, 'off') or b is none %}
                   0
                 {% else %}
-                  {{ ((state_attr(target_light, 'brightness') | int(0)) / 255 * 100) | round(0) }}
+                  {{ ((b | int(0)) / 255 * 100) | round(0) }}
                 {% endif %}
           - choose:
-              # 电压低于下限：开灯或提亮
+              # 电压低于下限：开灯或提亮（统一使用绝对亮度 brightness_pct，兼容不支持 step 的吸顶灯）
               - conditions:
                   - condition: template
                     value_template: "{{ current_voltage < (voltage_low | float) }}"
                 sequence:
                   - if:
                       - condition: template
-                        value_template: "{{ light_is_off }}"
+                        value_template: "{{ light_is_off or current_brightness_pct < 100 }}"
                     then:
                       - action: light.turn_on
                         target:
                           entity_id: !input target_light
                         data:
-                          brightness_pct: "{{ step_pct }}"
-                    else:
-                      - if:
-                          - condition: template
-                            value_template: "{{ current_brightness_pct < 100 }}"
-                        then:
-                          - action: light.turn_on
-                            target:
-                              entity_id: !input target_light
-                            data:
-                              brightness_step_pct: "{{ step_pct }}"
+                          brightness_pct: "{{ [100, current_brightness_pct + step_pct] | min }}"
 
               # 电压高于上限且灯未关闭：调暗或关灯
               - conditions:
@@ -258,4 +249,4 @@ action:
                         target:
                           entity_id: !input target_light
                         data:
-                          brightness_step_pct: "{{ -step_pct }}"
+                          brightness_pct: "{{ [1, current_brightness_pct - step_pct] | max }}"
