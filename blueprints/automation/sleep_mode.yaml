@@ -81,6 +81,24 @@ blueprint:
           step: 1
           unit_of_measurement: min
           mode: box
+    enable_protect_time:
+      name: 启用无人退出保护时间段
+      description: 开启后，在以下保护时间段内即使人在传感器判定无人超时，也不会自动关闭睡眠模式（防止熟睡时毫米波掉线误退出）。
+      default: true
+      selector:
+        boolean: {}
+    protect_start_time:
+      name: 保护时间段开始
+      description: 保护时间段开始时间（支持跨午夜，如 22:00）。
+      default: "22:00:00"
+      selector:
+        time: {}
+    protect_end_time:
+      name: 保护时间段结束
+      description: 保护时间段结束时间（如次日 06:00）。
+      default: "06:00:00"
+      selector:
+        time: {}
 
 mode: queued
 max: 5
@@ -95,6 +113,7 @@ variables:
   sleep_volume: !input sleep_volume
   presence_sensors: !input presence_sensors
   away_delay: !input away_delay
+  enable_protect_time: !input enable_protect_time
   has_climate: "{{ (climate_entity | default('', true) | string | trim | length) > 0 }}"
   snapshot_scene_id: "sleep_snapshot_{{ sleep_mode | replace('.', '_') }}"
 
@@ -222,6 +241,15 @@ action:
             value_template: "{{ presence_sensors | length > 0 }}"
           - condition: template
             value_template: "{{ is_state(sleep_mode, 'on') }}"
+          - condition: or
+            conditions:
+              - condition: template
+                value_template: "{{ not enable_protect_time }}"
+              - condition: not
+                conditions:
+                  - condition: time
+                    after: !input protect_start_time
+                    before: !input protect_end_time
           - condition: template
             value_template: >
               {% set sensors = expand(presence_sensors) %}
