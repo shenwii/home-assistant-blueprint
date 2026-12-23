@@ -1,11 +1,11 @@
 blueprint:
-  name: 睡眠模式联动（空调静音 + 关灯关窗帘 + 音箱音量 + 无人自动退出）
+  name: 睡眠模式联动（关灯关窗帘 + 音箱音量 + 无人自动退出）
   description: >
-    配合睡眠模式开关（input_boolean）自动联动房间设备：
-    1. 开启睡眠模式：自动关闭灯光与窗帘；自动通过 scene.create 保存空调与音箱当前状态快照，
-       随后将运行中的空调设为静音风（quiet）、将卫星音箱调至指定音量。
-    2. 关闭睡眠模式（起床）：自动恢复空调与音箱的原先设置，并按需打开窗帘（灯光交由自动调光蓝图接管）。
-    3. 无人自动退出：若配置了人在传感器，全部传感器持续无人超过设定分钟数后自动关闭睡眠模式。
+    配合睡眠模式开关（input_boolean）自动联动房间设备（空调已交由独立空调蓝图统一管理）：
+    1. 开启睡眠模式：自动关闭灯光与窗帘；自动通过 scene.create 保存音箱当前音量快照，
+       随后将卫星音箱调至指定音量。
+    2. 关闭睡眠模式（起床）：自动恢复音箱的原先音量，并按需打开窗帘（灯光交由自动调光蓝图接管）。
+    3. 无人自动退出：若配置了人在传感器，全部传感器持续无人超过设定分钟数且不在保护时间段内时，自动关闭睡眠模式。
   domain: automation
   input:
     sleep_mode:
@@ -22,13 +22,6 @@ blueprint:
         entity:
           domain: light
           multiple: true
-    climate_entity:
-      name: 空调实体（可选）
-      description: 进入睡眠模式时（若空调未关闭）自动设为 quiet 静音风，退出时恢复原设置。
-      default: ""
-      selector:
-        entity:
-          domain: climate
     covers:
       name: 窗帘实体（可选）
       description: 进入睡眠模式时自动关闭，退出睡眠模式时可自动打开。
@@ -106,7 +99,6 @@ max: 5
 variables:
   sleep_mode: !input sleep_mode
   lights: !input lights
-  climate_entity: !input climate_entity
   covers: !input covers
   open_covers_on_wake: !input open_covers_on_wake
   media_players: !input media_players
@@ -114,7 +106,6 @@ variables:
   presence_sensors: !input presence_sensors
   away_delay: !input away_delay
   enable_protect_time: !input enable_protect_time
-  has_climate: "{{ (climate_entity | default('', true) | string | trim | length) > 0 }}"
   snapshot_scene_id: "sleep_snapshot_{{ sleep_mode | replace('.', '_') }}"
 
 trigger:
@@ -152,41 +143,18 @@ action:
                 target:
                   entity_id: "{{ lights }}"
 
-          # 2. 为空调与音箱创建状态快照（无需用户手动建 scene）
-          - variables:
-              snapshot_entities_list: >
-                {% set ns = namespace(items=[]) %}
-                {% if has_climate %}
-                  {% set ns.items = ns.items + [climate_entity] %}
-                {% endif %}
-                {% if media_players | length > 0 %}
-                  {% set ns.items = ns.items + (media_players | list) %}
-                {% endif %}
-                {{ ns.items }}
+          # 2. 为音箱创建状态快照（无需用户手动建 scene）
           - if:
               - condition: template
-                value_template: "{{ snapshot_entities_list | length > 0 }}"
+                value_template: "{{ media_players | length > 0 }}"
             then:
               - action: scene.create
                 continue_on_error: true
                 data:
                   scene_id: "{{ snapshot_scene_id }}"
-                  snapshot_entities: "{{ snapshot_entities_list }}"
+                  snapshot_entities: "{{ media_players | list }}"
 
-          # 3. 空调（仅当非关闭状态时设为 quiet 静音风，避免意外唤醒关机中的空调）
-          - if:
-              - condition: template
-                value_template: >
-                  {{ has_climate and states(climate_entity) not in ['off', 'unavailable', 'unknown'] }}
-            then:
-              - action: climate.set_fan_mode
-                continue_on_error: true
-                target:
-                  entity_id: "{{ climate_entity }}"
-                data:
-                  fan_mode: quiet
-
-          # 4. 关闭窗帘
+          # 3. 关闭窗帘
           - if:
               - condition: template
                 value_template: "{{ covers | length > 0 }}"
@@ -196,7 +164,7 @@ action:
                 target:
                   entity_id: "{{ covers }}"
 
-          # 5. 调整卫星音箱音量
+          # 4. 调整卫星音箱音量
           - if:
               - condition: template
                 value_template: "{{ media_players | length > 0 }}"
@@ -213,10 +181,10 @@ action:
           - condition: trigger
             id: sleep_off
         sequence:
-          # 1. 恢复空调与音箱的睡前快照
+          # 1. 恢复音箱的睡前快照
           - if:
               - condition: template
-                value_template: "{{ has_climate or (media_players | length > 0) }}"
+                value_template: "{{ media_players | length > 0 }}"
             then:
               - action: scene.turn_on
                 continue_on_error: true

@@ -1,0 +1,373 @@
+blueprint:
+  name: 智能空调控制（冬夏分季 + 睡眠联动 + 工作日预热）
+  description: >
+    结合季节、人在传感器、室内外温度、睡眠模式与工作日实现全自动空调控制：
+    1. 夏天（默认 5~11 月）：非睡眠状态下有人且（室温或室外温度 > 阈值）时自动开启制冷；
+       非睡眠状态下人走超时自动关机；睡眠模式期间禁止无人关机。
+    2. 冬天（默认 12~4 月）：在有效时间段内、非睡眠状态下有人且（室温或室外温度 < 阈值）时自动开启制热；
+       非睡眠状态下人走超时自动关机；开启睡眠模式达到设定分钟数（默认 30 分钟）后自动关机；
+       工作日且在家时，在起床前设定分钟数（默认 30 分钟）自动开启制热预热。
+  domain: automation
+  input:
+    workday_sensor:
+      name: 工作日传感器
+      description: 判断当天是否为工作日（如 binary_sensor.workday_sensor_jp）。
+      selector:
+        entity:
+          domain: binary_sensor
+    weather_entity:
+      name: 天气实体
+      description: 用于读取室外温度（如 weather.forecast_zi_zhai）。
+      selector:
+        entity:
+          domain: weather
+    climate_entity:
+      name: 空调实体
+      description: 需要自动控制的空调实体。
+      selector:
+        entity:
+          domain: climate
+    sleep_mode:
+      name: 睡眠模式开关
+      description: 睡眠状态开关（input_boolean）。
+      selector:
+        entity:
+          domain: input_boolean
+    presence_sensors:
+      name: 人在传感器
+      description: 选择一个或多个在室/人体传感器。任意一个检测到人即视为有人。
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    room_temp_sensor:
+      name: 室温传感器
+      description: 测量房间当前温度的传感器。
+      selector:
+        entity:
+          domain: sensor
+    summer_start_month:
+      name: 夏季开始月份
+      description: 默认 5 月（5~11 月为夏天，其余为冬天）。
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 12
+          step: 1
+          mode: box
+    summer_end_month:
+      name: 夏季结束月份
+      description: 默认 11 月。
+      default: 11
+      selector:
+        number:
+          min: 1
+          max: 12
+          step: 1
+          mode: box
+    winter_active_start:
+      name: 冬天有效时间段（开始）
+      description: 仅在此时间段内才允许冬天有人自动开制热（支持跨午夜，如 19:00）。
+      default: "19:00:00"
+      selector:
+        time: {}
+    winter_active_end:
+      name: 冬天有效时间段（结束）
+      description: 冬天自动开制热有效时间段结束时间（如次日 07:00）。
+      default: "07:00:00"
+      selector:
+        time: {}
+    summer_threshold_temp:
+      name: 夏天触发制冷阈值温度（°C）
+      description: 室温或室外温度高于此值时开启制冷。
+      default: 27
+      selector:
+        number:
+          min: 16
+          max: 40
+          step: 0.5
+          unit_of_measurement: "°C"
+          mode: box
+    summer_target_temp:
+      name: 夏天制冷设定温度（°C）
+      description: 自动制冷时设定的目标温度。
+      default: 25
+      selector:
+        number:
+          min: 16
+          max: 32
+          step: 0.5
+          unit_of_measurement: "°C"
+          mode: box
+    winter_threshold_temp:
+      name: 冬天触发制热阈值温度（°C）
+      description: 室温或室外温度低于此值时开启制热。
+      default: 18
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 0.5
+          unit_of_measurement: "°C"
+          mode: box
+    winter_target_temp:
+      name: 冬天制热设定温度（°C）
+      description: 自动制热及起床预热时设定的目标温度。
+      default: 21
+      selector:
+        number:
+          min: 16
+          max: 30
+          step: 0.5
+          unit_of_measurement: "°C"
+          mode: box
+    away_off_delay:
+      name: 人走关机延时（分钟）
+      description: 非睡眠模式下，全部人在传感器显示无人持续超过此时间后关闭空调。
+      default: 10
+      selector:
+        number:
+          min: 1
+          max: 120
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    winter_sleep_off_delay:
+      name: 冬天入睡后关机延时（分钟）
+      description: 冬天开启睡眠模式持续超过此时间后自动关闭空调。
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 180
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    workday_wake_time:
+      name: 工作日起床时间
+      description: 冬天工作日将在此时间之前自动开启预热。
+      default: "07:00:00"
+      selector:
+        time: {}
+    preheat_minutes:
+      name: 起床前预热时间（分钟）
+      description: 在工作日起床时间前多少分钟自动开启制热预热。
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 120
+          step: 5
+          unit_of_measurement: min
+          mode: box
+
+mode: queued
+max: 10
+
+trigger_variables:
+  workday_wake_time: !input workday_wake_time
+  preheat_minutes: !input preheat_minutes
+
+variables:
+  workday_sensor: !input workday_sensor
+  weather_entity: !input weather_entity
+  climate_entity: !input climate_entity
+  sleep_mode: !input sleep_mode
+  presence_sensors: !input presence_sensors
+  room_temp_sensor: !input room_temp_sensor
+  summer_start_month: !input summer_start_month
+  summer_end_month: !input summer_end_month
+  summer_threshold_temp: !input summer_threshold_temp
+  summer_target_temp: !input summer_target_temp
+  winter_threshold_temp: !input winter_threshold_temp
+  winter_target_temp: !input winter_target_temp
+  away_off_delay: !input away_off_delay
+  is_summer: >
+    {% set m = now().month %}
+    {% set s = summer_start_month | int %}
+    {% set e = summer_end_month | int %}
+    {% if s <= e %}
+      {{ s <= m <= e }}
+    {% else %}
+      {{ m >= s or m <= e }}
+    {% endif %}
+  indoor_temp: >
+    {% set val = states(room_temp_sensor) %}
+    {{ val | float if (val | is_number) else none }}
+  outdoor_temp: >
+    {% set val = state_attr(weather_entity, 'temperature') %}
+    {{ val | float if (val is not none and val | is_number) else none }}
+  need_cooling: >
+    {{ (indoor_temp is not none and indoor_temp > (summer_threshold_temp | float))
+       or (outdoor_temp is not none and outdoor_temp > (summer_threshold_temp | float)) }}
+  need_heating: >
+    {{ (indoor_temp is not none and indoor_temp < (winter_threshold_temp | float))
+       or (outdoor_temp is not none and outdoor_temp < (winter_threshold_temp | float)) }}
+
+trigger:
+  - platform: state
+    id: presence_on
+    entity_id: !input presence_sensors
+    to: "on"
+  - platform: state
+    id: room_temp_changed
+    entity_id: !input room_temp_sensor
+  - platform: time
+    id: winter_window_start
+    at: !input winter_active_start
+  - platform: state
+    id: sleep_off
+    entity_id: !input sleep_mode
+    from: "on"
+    to: "off"
+  - platform: state
+    id: all_away
+    entity_id: !input presence_sensors
+    to: "off"
+    for:
+      minutes: !input away_off_delay
+  - platform: state
+    id: winter_sleep_timeout
+    entity_id: !input sleep_mode
+    to: "on"
+    for:
+      minutes: !input winter_sleep_off_delay
+  - platform: template
+    id: workday_preheat
+    value_template: >
+      {% set wake = today_at(workday_wake_time) %}
+      {% set preheat_dt = wake - timedelta(minutes=(preheat_minutes | int)) %}
+      {{ now().strftime('%H:%M') == preheat_dt.strftime('%H:%M') }}
+
+action:
+  - choose:
+      # 分支 1：非睡眠模式下，有人在场且空调处于关闭状态 -> 按冬夏逻辑自动开机
+      - conditions:
+          - condition: trigger
+            id:
+              - presence_on
+              - room_temp_changed
+              - winter_window_start
+              - sleep_off
+          - condition: template
+            value_template: "{{ is_state(climate_entity, 'off') }}"
+          - condition: template
+            value_template: "{{ is_state(sleep_mode, 'off') }}"
+          - condition: template
+            value_template: "{{ expand(presence_sensors) | selectattr('state', 'eq', 'on') | list | count > 0 }}"
+        sequence:
+          - choose:
+              # 夏天制冷
+              - conditions:
+                  - condition: template
+                    value_template: "{{ is_summer and need_cooling }}"
+                sequence:
+                  - action: climate.set_hvac_mode
+                    continue_on_error: true
+                    target:
+                      entity_id: !input climate_entity
+                    data:
+                      hvac_mode: cool
+                  - delay:
+                      seconds: 1
+                  - action: climate.set_temperature
+                    continue_on_error: true
+                    target:
+                      entity_id: !input climate_entity
+                    data:
+                      temperature: "{{ summer_target_temp | float }}"
+
+              # 冬天制热（需在有效时间段内）
+              - conditions:
+                  - condition: template
+                    value_template: "{{ (not is_summer) and need_heating }}"
+                  - condition: time
+                    after: !input winter_active_start
+                    before: !input winter_active_end
+                sequence:
+                  - action: climate.set_hvac_mode
+                    continue_on_error: true
+                    target:
+                      entity_id: !input climate_entity
+                    data:
+                      hvac_mode: heat
+                  - delay:
+                      seconds: 1
+                  - action: climate.set_temperature
+                    continue_on_error: true
+                    target:
+                      entity_id: !input climate_entity
+                    data:
+                      temperature: "{{ winter_target_temp | float }}"
+
+      # 分支 2：非睡眠模式下，全部无人超时 -> 关闭空调
+      - conditions:
+          - condition: trigger
+            id: all_away
+          - condition: template
+            value_template: "{{ is_state(sleep_mode, 'off') }}"
+          - condition: template
+            value_template: "{{ states(climate_entity) not in ['off', 'unavailable', 'unknown'] }}"
+          - condition: template
+            value_template: >
+              {% set sensors = expand(presence_sensors) %}
+              {% set all_off = sensors | selectattr('state', 'eq', 'on') | list | count == 0 %}
+              {% set cutoff = as_timestamp(now()) - (away_off_delay | float * 60) + 2 %}
+              {% set all_expired = sensors | selectattr('last_changed', 'defined')
+                 | map(attribute='last_changed') | map('as_timestamp')
+                 | select('gt', cutoff) | list | count == 0 %}
+              {{ all_off and all_expired }}
+        sequence:
+          - action: climate.turn_off
+            continue_on_error: true
+            target:
+              entity_id: !input climate_entity
+
+      # 分支 3：冬天开启睡眠模式超时（默认 30 分钟） -> 关闭空调
+      - conditions:
+          - condition: trigger
+            id: winter_sleep_timeout
+          - condition: template
+            value_template: "{{ not is_summer }}"
+          - condition: template
+            value_template: "{{ is_state(sleep_mode, 'on') }}"
+          - condition: template
+            value_template: "{{ states(climate_entity) not in ['off', 'unavailable', 'unknown'] }}"
+        sequence:
+          - action: climate.turn_off
+            continue_on_error: true
+            target:
+              entity_id: !input climate_entity
+
+      # 分支 4：冬天工作日，起床前预热（需处于睡眠中或房间有人，防空烧）
+      - conditions:
+          - condition: trigger
+            id: workday_preheat
+          - condition: template
+            value_template: "{{ not is_summer }}"
+          - condition: template
+            value_template: "{{ is_state(workday_sensor, 'on') }}"
+          - condition: template
+            value_template: "{{ is_state(climate_entity, 'off') }}"
+          - condition: template
+            value_template: >
+              {{ is_state(sleep_mode, 'on')
+                 or (expand(presence_sensors) | selectattr('state', 'eq', 'on') | list | count > 0) }}
+          - condition: template
+            value_template: "{{ need_heating }}"
+        sequence:
+          - action: climate.set_hvac_mode
+            continue_on_error: true
+            target:
+              entity_id: !input climate_entity
+            data:
+              hvac_mode: heat
+          - delay:
+              seconds: 1
+          - action: climate.set_temperature
+            continue_on_error: true
+            target:
+              entity_id: !input climate_entity
+            data:
+              temperature: "{{ winter_target_temp | float }}"
