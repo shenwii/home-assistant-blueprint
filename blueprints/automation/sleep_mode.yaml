@@ -1,7 +1,7 @@
 blueprint:
   name: 睡眠模式联动（关灯关窗帘 + 音箱音量 + 无人自动退出）
   description: >
-    配合睡眠模式开关（input_boolean）自动联动房间设备（空调已交由独立空调蓝图统一管理）：
+    配合睡眠模式开关（input_boolean）自动联动房间设备：
     1. 开启睡眠模式：自动关闭灯光与窗帘；自动通过 scene.create 保存音箱当前音量快照，
        随后将卫星音箱调至指定音量。
     2. 关闭睡眠模式（起床）：自动恢复音箱的原先音量，并按需打开窗帘（灯光交由自动调光蓝图接管）。
@@ -46,7 +46,7 @@ blueprint:
           multiple: true
     sleep_volume:
       name: 睡眠模式音箱音量（%）
-      description: 进入睡眠模式时卫星音响的目标音量百分比（0~100%）。
+      description: 进入睡眠模式时卫星音响的目标音量百分比（0 至 100%）。
       default: 20
       selector:
         number:
@@ -143,7 +143,7 @@ action:
                 target:
                   entity_id: "{{ lights }}"
 
-          # 2. 为音箱创建状态快照（无需用户手动建 scene）
+          # 2. 为音箱创建状态快照
           - if:
               - condition: template
                 value_template: "{{ media_players | length > 0 }}"

@@ -1,7 +1,7 @@
 blueprint:
   name: 人在感应自动调光（电压光敏 + 手动接管）
   description: >
-    根据人在传感器与光敏电压传感器（电压越大越亮，如 0~3.3V 的 Light Sensor Raw）动态开关并调节灯光亮度：
+    根据人在传感器与光敏电压传感器（电压越大越亮，如 0 至 3.3V 的 Light Sensor Raw）动态开关并调节灯光亮度：
     1. 有人且非手动模式下，电压低于下限时按步长逐步提亮（关灯状态首次直接开启至步长亮度）；
        电压高于上限且灯未关闭时逐步调暗，低于等于步长时直接关灯；电压处于上下限之间时保持当前亮度。
     2. 检测到人为开关或调光时（可选开启），自动进入手动模式暂停自动调节。
@@ -230,7 +230,7 @@ action:
                   {{ ((b | int(0)) / 255 * 100) | round(0) }}
                 {% endif %}
           - choose:
-              # 电压低于下限：开灯或提亮（统一使用绝对亮度 brightness_pct，兼容不支持 step 的吸顶灯）
+              # 电压低于下限：开灯或提亮
               - conditions:
                   - condition: template
                     value_template: "{{ current_voltage < (voltage_low | float) }}"
