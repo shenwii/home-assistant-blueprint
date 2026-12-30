@@ -133,6 +133,17 @@ blueprint:
           step: 1
           unit_of_measurement: min
           mode: box
+    presence_on_delay:
+      name: 有人确认延时（秒）
+      description: 人在传感器连续检测到人超过此秒数后才触发开空调，防止门口路过误触发。
+      default: 10
+      selector:
+        number:
+          min: 0
+          max: 300
+          step: 1
+          unit_of_measurement: s
+          mode: box
     winter_sleep_off_delay:
       name: 冬天入睡后关机延时（分钟）
       description: 冬天开启睡眠模式持续超过此时间后自动关闭空调。
@@ -183,6 +194,7 @@ variables:
   winter_threshold_temp: !input winter_threshold_temp
   winter_target_temp: !input winter_target_temp
   away_off_delay: !input away_off_delay
+  presence_on_delay: !input presence_on_delay
   is_summer: >
     {% set m = now().month %}
     {% set s = summer_start_month | int %}
@@ -210,6 +222,8 @@ trigger:
     id: presence_on
     entity_id: !input presence_sensors
     to: "on"
+    for:
+      seconds: !input presence_on_delay
   - platform: state
     id: room_temp_changed
     entity_id: !input room_temp_sensor
@@ -255,7 +269,14 @@ action:
           - condition: template
             value_template: "{{ is_state(sleep_mode, 'off') }}"
           - condition: template
-            value_template: "{{ expand(presence_sensors) | selectattr('state', 'eq', 'on') | list | count > 0 }}"
+            value_template: >
+              {% set delay_sec = [0, (presence_on_delay | float) - 1] | max %}
+              {% set cutoff = as_timestamp(now()) - delay_sec %}
+              {{ expand(presence_sensors)
+                 | selectattr('state', 'eq', 'on')
+                 | selectattr('last_changed', 'defined')
+                 | map(attribute='last_changed') | map('as_timestamp')
+                 | select('le', cutoff) | list | count > 0 }}
         sequence:
           - choose:
               # 夏天制冷
